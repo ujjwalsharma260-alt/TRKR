@@ -36,7 +36,12 @@ build-tools 36.0.0 and NDK 27.3, plus Rust/Cargo):
 6. Configure the NDK linker (`aarch64-linux-android26-clang`, minSdk 26) and
    `cargo build --release --package trkr --target aarch64-linux-android` —
    produces `target/aarch64-linux-android/release/libtrkr.so`, then copies it to
-   `android/app/src/main/jniLibs/arm64-v8a/libtrkr.so`.
+   `android/app/src/main/jniLibs/arm64-v8a/libtrkr.so` **and** copies the NDK's
+   `libc++_shared.so` to the same `jniLibs/arm64-v8a/` directory. `libtrkr.so`
+   has a `DT_NEEDED` on `libc++_shared.so`; without it the app crashes at launch
+   with `UnsatisfiedLinkError: cannot locate symbol ...__hash_memory...`.
+   `AndroidManifest.xml` sets `android:extractNativeLibs="true"` so both `.so`
+   files are extracted at install time.
 7. `gradle assembleDebug --no-daemon` (inside `android/`) — builds the
    **debug APK**.
 8. `actions/upload-artifact@v7` — uploads `trkr-apk` from

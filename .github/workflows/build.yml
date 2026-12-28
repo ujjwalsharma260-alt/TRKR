@@ -52,11 +52,15 @@ jobs:
       - name: Build Rust Android library
         run: cargo build --release --package trkr --target aarch64-linux-android
 
-      - name: Stage libtrkr.so for the Android build
+      - name: Stage native libraries for the Android build
         run: |
           mkdir -p android/app/src/main/jniLibs/arm64-v8a
           cp target/aarch64-linux-android/release/libtrkr.so \
              android/app/src/main/jniLibs/arm64-v8a/libtrkr.so
+          # Some dependencies link against the NDK C++ runtime; bundle the
+          # matching libc++_shared.so so the loader can resolve its symbols.
+          cp "$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/lib/aarch64-linux-android/libc++_shared.so" \
+             android/app/src/main/jniLibs/arm64-v8a/libc++_shared.so
 
       - name: Build debug APK
         working-directory: android
