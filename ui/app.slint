@@ -396,6 +396,14 @@ export component MainWindow inherits Window {
 
     property <length> content-w: min(root.width - 24px, 520px);
 
+    // Editor stays above the software keyboard (window uses adjustNothing).
+    property <bool> keyboard-visible: root.virtual-keyboard-size.height > 0px;
+    property <length> keyboard-top: root.keyboard-visible ? root.virtual-keyboard-position.y : root.height - root.safe-area-insets.bottom;
+    property <length> card-max-h: max(224px, root.keyboard-top - root.safe-area-insets.top - 16px);
+    // Fixed parts of the card: padding (28) + 4 gaps (32) + label (28)
+    // + state row (38) + actions row (38) + hint (12) = 176px.
+    property <length> field-h: min(104px, max(48px, root.card-max-h - 176px));
+
     Timer {
         interval: 4500ms;
         running: root.toast-shown;
@@ -708,7 +716,7 @@ export component MainWindow inherits Window {
 
         editor-card := Rectangle {
             x: (root.width - self.width) / 2;
-            y: root.height - self.height - root.safe-area-insets.bottom - 10px;
+            y: max(root.safe-area-insets.top + 8px, root.keyboard-top - self.height - 8px);
             width: min(root.width - 20px, 480px);
             property <length> card-inner-h: editor-col.preferred-height;
             height: card-inner-h + 28px;
@@ -813,7 +821,7 @@ export component MainWindow inherits Window {
                 }
 
                 Rectangle {
-                    height: 104px;
+                    height: root.field-h;
                     background: Pal.box;
                     border-radius: 12px;
                     border-width: 1px;
