@@ -1,0 +1,45 @@
+[workspace]
+members = ["core", "."]
+resolver = "2"
+
+[package]
+name = "trkr"
+version = "1.0.0"
+edition = "2021"
+description = "TRKR – a private, offline 20-minute day tracker"
+publish = false
+
+[lib]
+name = "trkr"
+crate-type = ["cdylib"]
+
+[dependencies]
+trkr-core = { path = "core" }
+jni = "0.21"
+log = "0.4"
+
+[target.'cfg(target_os = "android")'.dependencies]
+slint = { version = "1.19.1", features = ["backend-android-activity-06"] }
+android_logger = "0.14"
+
+[target.'cfg(not(target_os = "android"))'.dependencies]
+# Host builds (tests, UI previews) use Slint's software renderer only.
+slint = { version = "1.19.1", default-features = false, features = ["compat-1-18", "std", "renderer-software"] }
+
+[build-dependencies]
+slint-build = "1.19.1"
+
+[profile.dev.package."*"]
+# Slint's bindings, layout, animations and input need optimization even in
+# debug builds to feel smooth on a phone.
+opt-level = 3
+
+[profile.dev]
+opt-level = 1
+
+[profile.release]
+opt-level = 3
+codegen-units = 1
+lto = true
+strip = true
+panic = "abort"

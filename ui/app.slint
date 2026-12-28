@@ -1,0 +1,1190 @@
+// TRKR – 20-minute day tracker
+// Native Slint UI. Rust feeds the models and palette below; interactions are
+// forwarded to trkr-core through the callbacks on MainWindow.
+
+// ---------------------------------------------------------------------------
+// Palette (set from Rust for the active theme)
+// ---------------------------------------------------------------------------
+export global Pal {
+    in-out property <color> bg: #D9E7F8;
+    in-out property <color> panel: #FCF7EA;
+    in-out property <color> panel-line: #E9E0CC;
+    in-out property <color> row: #F7F0E1;
+    in-out property <color> row-line: #EAE0CC;
+    in-out property <color> box: #FFFFFF;
+    in-out property <color> box-line: #BFCEDF;
+    in-out property <color> ink: #1E2A44;
+    in-out property <color> muted: #4E5E79;
+    in-out property <color> accent: #2C5BC0;
+    in-out property <color> on-accent: #FFFFFF;
+    in-out property <color> pill: #FFFFFF;
+    in-out property <color> pill-line: #C9D6E8;
+    in-out property <color> field: #FFFFFF;
+    in-out property <color> field-line: #DCD2BE;
+    // Done / Missed colors are fixed across all themes.
+    in-out property <color> done: #1B8449;
+    in-out property <color> missed: #CC3D41;
+    in-out property <color> on-state: #FFFFFF;
+    in-out property <color> done-ink: #155C35;
+    in-out property <color> missed-ink: #96242A;
+    in-out property <color> done-tint: #DAE6D2;
+    in-out property <color> missed-tint: #F5DBD1;
+    in-out property <color> accent-soft: #E7E7E6;
+    // Slint color literals are #RRGGBBAA.
+    in-out property <color> scrim: #0C162A78;
+    in-out property <color> toast-bg: #1E2A44;
+    in-out property <color> toast-text: #D9E7F8;
+    in-out property <color> shadow: #00000033;
+}
+
+// ---------------------------------------------------------------------------
+// Models shared with Rust
+// ---------------------------------------------------------------------------
+export struct SlotView {
+    state: int,
+    preview: string,
+    editing: bool,
+    is-now: bool,
+}
+
+export struct RowView {
+    hour: string,
+    ampm: string,
+    range: string,
+    is-now: bool,
+}
+
+export struct PickerCellView {
+    label: string,
+    iso: string,
+    disabled: bool,
+    selected: bool,
+    is-today: bool,
+    has-data: bool,
+}
+
+// ---------------------------------------------------------------------------
+// Icons (drawn as filled paths so no icon font is needed)
+// ---------------------------------------------------------------------------
+component CheckMark inherits Path {
+    width: 20px;
+    height: 20px;
+    viewbox-width: 24;
+    viewbox-height: 24;
+    fill: #FFFFFF;
+    commands: "M 4 12.2 L 9.4 17.6 L 20 6 L 22 8 L 9.4 21.6 L 2 14.2 Z";
+}
+
+component CrossMark inherits Path {
+    width: 20px;
+    height: 20px;
+    viewbox-width: 24;
+    viewbox-height: 24;
+    fill: #FFFFFF;
+    commands: "M 5 3 L 12 10 L 19 3 L 21 5 L 14 12 L 21 19 L 19 21 L 12 14 L 5 21 L 3 19 L 10 12 L 3 5 Z";
+}
+
+component ChevronGlyph inherits Path {
+    width: 18px;
+    height: 18px;
+    viewbox-width: 24;
+    viewbox-height: 24;
+    fill: Pal.ink;
+    commands: "M 15.5 3.5 L 7 12 L 15.5 20.5 L 18 18 L 12 12 L 18 6 Z";
+}
+
+// ---------------------------------------------------------------------------
+// Small controls
+// ---------------------------------------------------------------------------
+component ActionPill inherits Rectangle {
+    in property <string> label: "";
+    in property <bool> active: true;
+    in property <bool> filled: false;
+    in property <bool> danger: false;
+    callback clicked();
+
+    height: 44px;
+    width: pill-text.preferred-width + 24px;
+    border-radius: 14px;
+    background: root.danger ? Pal.missed : (root.filled ? Pal.accent : Pal.pill);
+    border-width: 1px;
+    border-color: root.danger ? Pal.missed : (root.filled ? Pal.accent : Pal.pill-line);
+    opacity: root.active ? (pill-touch.pressed ? 0.72 : 1.0) : 0.4;
+
+    pill-text := Text {
+        x: 12px;
+        y: 0;
+        width: parent.width - 24px;
+        height: parent.height;
+        text: root.label;
+        color: root.danger ? #FFFFFF : ((root.filled ? Pal.on-accent : Pal.ink));
+        font-size: 13px;
+        font-weight: 700;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        overflow: elide;
+        wrap: no-wrap;
+    }
+
+    pill-touch := TouchArea {
+        x: 0;
+        y: 0;
+        width: 100%;
+        height: 100%;
+        enabled: root.active;
+        clicked => {
+            if (root.active) {
+                root.clicked();
+            }
+        }
+    }
+
+    animate opacity { duration: 80ms; }
+}
+
+component ThemeButton inherits Rectangle {
+    callback clicked();
+
+    width: 44px;
+    height: 44px;
+    border-radius: 22px;
+    background: Pal.pill;
+    border-width: 1px;
+    border-color: Pal.pill-line;
+    opacity: theme-touch.pressed ? 0.72 : 1.0;
+
+    Rectangle {
+        x: 12px;
+        y: 12px;
+        width: 20px;
+        height: 20px;
+        border-radius: 10px;
+        border-width: 2px;
+        border-color: Pal.accent;
+        background: transparent;
+    }
+    Rectangle {
+        x: 18px;
+        y: 18px;
+        width: 8px;
+        height: 8px;
+        border-radius: 4px;
+        background: Pal.accent;
+    }
+
+    theme-touch := TouchArea {
+        x: 0;
+        y: 0;
+        width: 100%;
+        height: 100%;
+        clicked => { root.clicked(); }
+    }
+
+    animate opacity { duration: 80ms; }
+}
+
+component NavButton inherits Rectangle {
+    in property <bool> active: true;
+    in property <bool> forward: false;
+    callback clicked();
+
+    width: 44px;
+    height: 44px;
+    border-radius: 14px;
+    background: Pal.pill;
+    border-width: 1px;
+    border-color: Pal.pill-line;
+    opacity: root.active ? (nav-touch.pressed ? 0.72 : 1.0) : 0.38;
+
+    ChevronGlyph {
+        x: 13px;
+        y: 13px;
+        fill: Pal.ink;
+        commands: root.forward
+            ? "M 8.5 3.5 L 17 12 L 8.5 20.5 L 6 18 L 12 12 L 6 6 Z"
+            : "M 15.5 3.5 L 7 12 L 15.5 20.5 L 18 18 L 12 12 L 18 6 Z";
+    }
+
+    nav-touch := TouchArea {
+        x: 0;
+        y: 0;
+        width: 100%;
+        height: 100%;
+        enabled: root.active;
+        clicked => {
+            if (root.active) {
+                root.clicked();
+            }
+        }
+    }
+
+    animate opacity { duration: 80ms; }
+}
+
+// ---------------------------------------------------------------------------
+// Slot box and note preview
+// ---------------------------------------------------------------------------
+component SlotBox inherits Rectangle {
+    in property <int> state: 0;       // 0 empty, 1 done, 2 missed
+    in property <bool> editing: false;
+    in property <bool> current: false;
+    callback clicked();
+
+    width: 48px;
+    height: 48px;
+    border-radius: 13px;
+    property <color> fill: root.state == 1 ? Pal.done : (root.state == 2 ? Pal.missed : Pal.box);
+    background: root.fill;
+    border-width: root.editing ? 2px : 1px;
+    border-color: root.editing ? Pal.ink : (root.state == 0 ? Pal.box-line : root.fill);
+    opacity: box-touch.pressed ? 0.78 : 1.0;
+
+    // Focus / current-time ring, drawn outside the box so the box size is stable.
+    if (root.editing || root.current) : Rectangle {
+        x: -4px;
+        y: -4px;
+        width: parent.width + 8px;
+        height: parent.height + 8px;
+        border-radius: 17px;
+        border-width: 2px;
+        border-color: Pal.accent;
+        background: transparent;
+    }
+
+    if (root.state == 1) : CheckMark {
+        x: 14px;
+        y: 14px;
+        width: 20px;
+        height: 20px;
+    }
+    if (root.state == 2) : CrossMark {
+        x: 14px;
+        y: 14px;
+        width: 20px;
+        height: 20px;
+    }
+
+    box-touch := TouchArea {
+        x: 0;
+        y: 0;
+        width: 100%;
+        height: 100%;
+        clicked => { root.clicked(); }
+    }
+
+    animate background, border-color, opacity { duration: 100ms; }
+}
+
+component PreviewChip inherits Rectangle {
+    in property <int> state: 1;
+    in property <string> text: "";
+    callback clicked();
+
+    height: 44px;
+    border-radius: 12px;
+    background: root.state == 1 ? Pal.done-tint : Pal.missed-tint;
+    opacity: chip-touch.pressed ? 0.72 : 1.0;
+
+    Rectangle {
+        x: 10px;
+        y: 13px;
+        width: 18px;
+        height: 18px;
+        border-radius: 9px;
+        background: root.state == 1 ? Pal.done : Pal.missed;
+
+        if (root.state == 1) : CheckMark {
+            x: 3.5px;
+            y: 3.5px;
+            width: 11px;
+            height: 11px;
+        }
+        if (root.state == 2) : CrossMark {
+            x: 3.5px;
+            y: 3.5px;
+            width: 11px;
+            height: 11px;
+        }
+    }
+
+    Text {
+        x: 36px;
+        y: 0;
+        width: parent.width - 46px;
+        height: parent.height;
+        text: root.text;
+        color: root.state == 1 ? Pal.done-ink : Pal.missed-ink;
+        font-size: 12.5px;
+        font-weight: 600;
+        vertical-alignment: center;
+        overflow: elide;
+        wrap: no-wrap;
+    }
+
+    chip-touch := TouchArea {
+        x: 0;
+        y: 0;
+        width: 100%;
+        height: 100%;
+        clicked => { root.clicked(); }
+    }
+
+    animate opacity { duration: 80ms; }
+}
+
+// ---------------------------------------------------------------------------
+// Calendar pieces
+// ---------------------------------------------------------------------------
+component WeekdayLabel inherits Text {
+    horizontal-stretch: 1;
+    preferred-width: 38px;
+    min-width: 32px;
+    height: 24px;
+    horizontal-alignment: center;
+    vertical-alignment: center;
+    font-size: 10.5px;
+    font-weight: 700;
+    color: Pal.muted;
+}
+
+component DayCell inherits Rectangle {
+    in property <PickerCellView> cell;
+    callback clicked();
+
+    horizontal-stretch: 1;
+    preferred-width: 38px;
+    min-width: 32px;
+    height: 44px;
+    border-radius: 12px;
+    background: root.cell.selected ? Pal.accent : (cell-touch.pressed && !root.cell.disabled ? Pal.accent-soft : transparent);
+    border-width: (root.cell.is-today && !root.cell.selected) ? 1.5px : 0px;
+    border-color: Pal.accent;
+    opacity: root.cell.disabled ? 0.34 : 1.0;
+
+    Text {
+        x: 0;
+        y: ((parent.height - 22px) / 2) + ((root.cell.has-data && !root.cell.disabled && !root.cell.selected) ? -3px : 0px);
+        width: parent.width;
+        height: 22px;
+        text: root.cell.label;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        font-size: 13px;
+        font-weight: (root.cell.selected || root.cell.is-today || root.cell.has-data) ? 800 : 600;
+        color: root.cell.selected ? Pal.on-accent : (root.cell.is-today ? Pal.accent : Pal.ink);
+    }
+
+    if (root.cell.has-data && !root.cell.disabled) : Rectangle {
+        x: (parent.width - 5px) / 2;
+        y: parent.height - 11px;
+        width: 5px;
+        height: 5px;
+        border-radius: 2.5px;
+        background: root.cell.selected ? Pal.on-accent : Pal.accent;
+    }
+
+    cell-touch := TouchArea {
+        x: 0;
+        y: 0;
+        width: 100%;
+        height: 100%;
+        enabled: !root.cell.disabled && root.cell.iso != "";
+        clicked => { root.clicked(); }
+    }
+
+    animate background, opacity { duration: 80ms; }
+}
+
+// ---------------------------------------------------------------------------
+// Main window
+// ---------------------------------------------------------------------------
+export component MainWindow inherits Window {
+    title: "TRKR";
+    background: Pal.bg;
+    preferred-width: 360px;
+    preferred-height: 640px;
+
+    // Models and labels pushed from Rust.
+    in-out property <[SlotView]> slots;
+    in-out property <[RowView]> rows;
+    in-out property <[PickerCellView]> picker-cells;
+    in-out property <string> date-title: "";
+    in-out property <string> date-sub: "";
+    in-out property <bool> can-prev: true;
+    in-out property <bool> can-next: false;
+    in-out property <bool> can-today: false;
+
+    // Inline note editor.
+    in-out property <bool> editor-open: false;
+    in-out property <int> editor-row: -1;
+    in-out property <int> editor-kind: 0;
+    in-out property <string> editor-label: "";
+    in-out property <string> editor-hint: "";
+    in-out property <string> editor-text: "";
+
+    // Date picker overlay.
+    in-out property <bool> picker-open: false;
+    in-out property <string> picker-title: "";
+    in-out property <bool> picker-prev-enabled: false;
+    in-out property <bool> picker-next-enabled: false;
+
+    // Restore confirmation overlay.
+    in-out property <bool> confirm-open: false;
+    in-out property <string> confirm-text: "";
+
+    // Backup / restore operation in progress.
+    in-out property <bool> io-busy: false;
+
+    // Toast.
+    in-out property <bool> toast-shown: false;
+    in-out property <string> toast-text: "";
+
+    // Callbacks implemented in Rust.
+    callback slot-clicked(index: int);
+    callback preview-clicked(index: int);
+    callback note-edited(text: string);
+    callback editor-done();
+    callback background-tapped();
+    callback prev-day();
+    callback next-day();
+    callback today-clicked();
+    callback open-picker();
+    callback picker-closed();
+    callback picker-prev();
+    callback picker-next();
+    callback picker-today();
+    callback day-picked(iso: string);
+    callback theme-clicked();
+    callback backup-clicked();
+    callback restore-clicked();
+    callback restore-confirm();
+    callback restore-cancel();
+    callback toast-dismissed();
+
+    property <length> content-w: min(root.width - 24px, 520px);
+
+    Timer {
+        interval: 4500ms;
+        running: root.toast-shown;
+        triggered => {
+            root.toast-shown = false;
+            root.toast-dismissed();
+        }
+    }
+
+    // Tapping non-interactive background space dismisses the open note editor.
+    TouchArea {
+        x: 0;
+        y: 0;
+        width: 100%;
+        height: 100%;
+        clicked => { root.background-tapped(); }
+    }
+
+    // -----------------------------------------------------------------------
+    // Header, date bar, legend and scrolling schedule
+    // -----------------------------------------------------------------------
+    VerticalLayout {
+        x: (root.width - root.content-w) / 2;
+        y: root.safe-area-insets.top;
+        width: root.content-w;
+        height: root.height - root.safe-area-insets.top - root.safe-area-insets.bottom;
+        spacing: 0px;
+
+        // Header
+        Rectangle {
+            height: 56px;
+            background: transparent;
+
+            HorizontalLayout {
+                x: 0;
+                y: 6px;
+                width: parent.width;
+                height: 44px;
+                spacing: 6px;
+
+                Text {
+                    text: "TRKR";
+                    color: Pal.accent;
+                    font-size: 25px;
+                    font-weight: 900;
+                    letter-spacing: 2px;
+                    vertical-alignment: center;
+                    horizontal-stretch: 1;
+                    overflow: elide;
+                    wrap: no-wrap;
+                }
+
+                ActionPill {
+                    label: "Backup";
+                    active: !root.io-busy;
+                    clicked => { root.backup-clicked(); }
+                }
+                ActionPill {
+                    label: "Restore";
+                    active: !root.io-busy;
+                    clicked => { root.restore-clicked(); }
+                }
+                ThemeButton {
+                    clicked => { root.theme-clicked(); }
+                }
+            }
+        }
+
+        // Sticky date bar
+        Rectangle {
+            height: 54px;
+            background: transparent;
+
+            HorizontalLayout {
+                x: 0;
+                y: 5px;
+                width: parent.width;
+                height: 44px;
+                spacing: 4px;
+
+                NavButton {
+                    active: root.can-prev;
+                    clicked => { root.prev-day(); }
+                }
+
+                Rectangle {
+                    horizontal-stretch: 1;
+                    height: 44px;
+                    background: transparent;
+
+                    Text {
+                        x: 0;
+                        y: 2px;
+                        width: parent.width;
+                        height: 23px;
+                        text: root.date-title;
+                        color: Pal.ink;
+                        font-size: 16px;
+                        font-weight: 800;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                        overflow: elide;
+                        wrap: no-wrap;
+                    }
+                    Text {
+                        x: 0;
+                        y: 25px;
+                        width: parent.width;
+                        height: 16px;
+                        text: root.date-sub;
+                        color: Pal.muted;
+                        font-size: 11px;
+                        font-weight: 600;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                        overflow: elide;
+                        wrap: no-wrap;
+                    }
+
+                    date-touch := TouchArea {
+                        x: 0;
+                        y: 0;
+                        width: 100%;
+                        height: 100%;
+                        clicked => { root.open-picker(); }
+                    }
+                }
+
+                ActionPill {
+                    label: "Today";
+                    active: root.can-today;
+                    clicked => { root.today-clicked(); }
+                }
+
+                NavButton {
+                    active: root.can-next;
+                    forward: true;
+                    clicked => { root.next-day(); }
+                }
+            }
+        }
+
+        // Tiny how-to line
+        Rectangle {
+            height: 18px;
+            background: transparent;
+
+            Text {
+                x: 8px;
+                y: 0;
+                width: parent.width - 16px;
+                height: parent.height;
+                text: "Tap a box: Empty → Done → Missed → Empty";
+                color: Pal.muted;
+                font-size: 10.5px;
+                font-weight: 600;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+                overflow: elide;
+                wrap: no-wrap;
+            }
+        }
+
+        // Column legend, aligned with the boxes and the hour label in the rows
+        Rectangle {
+            height: 24px;
+            background: transparent;
+
+            HorizontalLayout {
+                x: 0;
+                y: 0;
+                width: parent.width;
+                height: 24px;
+                padding-left: 20px;
+                padding-right: 26px;
+                spacing: 8px;
+
+                Text {
+                    width: 48px;
+                    height: parent.height;
+                    text: ":00–:20";
+                    color: Pal.muted;
+                    font-size: 10px;
+                    font-weight: 700;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+                Text {
+                    width: 48px;
+                    height: parent.height;
+                    text: ":20–:40";
+                    color: Pal.muted;
+                    font-size: 10px;
+                    font-weight: 700;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+                Text {
+                    width: 48px;
+                    height: parent.height;
+                    text: ":40–:00";
+                    color: Pal.muted;
+                    font-size: 10px;
+                    font-weight: 700;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+                Rectangle {
+                    horizontal-stretch: 1;
+                    height: 1px;
+                    background: transparent;
+                }
+                Text {
+                    width: 72px;
+                    height: parent.height;
+                    text: "Hour";
+                    color: Pal.muted;
+                    font-size: 10px;
+                    font-weight: 700;
+                    horizontal-alignment: right;
+                    vertical-alignment: center;
+                }
+            }
+        }
+
+        // Schedule panel
+        Rectangle {
+            vertical-stretch: 1;
+            background: Pal.panel;
+            border-radius: 24px;
+            border-width: 1px;
+            border-color: Pal.panel-line;
+            clip: true;
+            drop-shadow-blur: 18px;
+            drop-shadow-offset-y: 6px;
+            drop-shadow-color: Pal.shadow;
+
+            schedule := Rectangle {
+                x: 0;
+                y: 0;
+                width: 100%;
+                height: 100%;
+                clip: true;
+
+                rows-layout := VerticalLayout {
+                    width: schedule.width;
+                    padding-top: 10px;
+                    padding-bottom: 18px;
+                    padding-left: 10px;
+                    padding-right: 16px;
+                    spacing: 10px;
+
+                    for row in 18 : row-card := Rectangle {
+                        height: 160px;
+                        background: Pal.row;
+                        border-radius: 16px;
+                        border-width: 1px;
+                        border-color: Pal.row-line;
+
+                        // Tapping the blank part of a row also counts as outside tap.
+                        TouchArea {
+                            x: 0;
+                            y: 0;
+                            width: 100%;
+                            height: 100%;
+                            clicked => { root.background-tapped(); }
+                        }
+
+                        row-layout := VerticalLayout {
+                            x: 10px;
+                            y: 10px;
+                            width: parent.width - 20px;
+                            height: 120px;
+                            spacing: 8px;
+
+                            // Three Slot boxes + hour label
+                            HorizontalLayout {
+                                height: 48px;
+                                spacing: 8px;
+
+                                SlotBox {
+                                    state: root.slots[row * 3].state;
+                                    editing: root.slots[row * 3].editing;
+                                    current: root.slots[row * 3].is-now;
+                                    clicked => { root.slot-clicked(row * 3); }
+                                }
+                                SlotBox {
+                                    state: root.slots[row * 3 + 1].state;
+                                    editing: root.slots[row * 3 + 1].editing;
+                                    current: root.slots[row * 3 + 1].is-now;
+                                    clicked => { root.slot-clicked(row * 3 + 1); }
+                                }
+                                SlotBox {
+                                    state: root.slots[row * 3 + 2].state;
+                                    editing: root.slots[row * 3 + 2].editing;
+                                    current: root.slots[row * 3 + 2].is-now;
+                                    clicked => { root.slot-clicked(row * 3 + 2); }
+                                }
+
+                                Rectangle {
+                                    horizontal-stretch: 1;
+                                    height: 1px;
+                                    background: transparent;
+                                }
+
+                                Rectangle {
+                                    width: 72px;
+                                    height: 48px;
+                                    background: transparent;
+
+                                    hour-num := Text {
+                                        x: 0;
+                                        y: -2px;
+                                        width: self.preferred-width;
+                                        height: 30px;
+                                        text: root.rows[row].hour;
+                                        color: root.rows[row].is-now ? Pal.accent : Pal.ink;
+                                        font-size: 23px;
+                                        font-weight: 800;
+                                        vertical-alignment: center;
+                                    }
+                                    Text {
+                                        x: hour-num.preferred-width + 3px;
+                                        y: 7px;
+                                        height: 16px;
+                                        text: root.rows[row].ampm;
+                                        color: root.rows[row].is-now ? Pal.accent : Pal.muted;
+                                        font-size: 11px;
+                                        font-weight: 700;
+                                        letter-spacing: 0.4px;
+                                        vertical-alignment: center;
+                                    }
+                                    Text {
+                                        x: 0;
+                                        y: 28px;
+                                        width: parent.width;
+                                        height: 16px;
+                                        text: root.rows[row].range;
+                                        color: Pal.muted;
+                                        font-size: 10.5px;
+                                        font-weight: 600;
+                                        vertical-alignment: center;
+                                        overflow: elide;
+                                        wrap: no-wrap;
+                                    }
+                                }
+                            }
+
+                            // Inline note editor, directly under the edited row's boxes
+                            if (root.editor-open && root.editor-row == row) : editor-card := Rectangle {
+                                height: 190px;
+                                background: Pal.field;
+                                border-radius: 16px;
+                                border-width: 1.5px;
+                                border-color: root.editor-kind == 1 ? Pal.done : Pal.missed;
+
+                                // Swallow taps on the card's own background.
+                                TouchArea {
+                                    x: 0;
+                                    y: 0;
+                                    width: 100%;
+                                    height: 100%;
+                                }
+
+                                VerticalLayout {
+                                    x: 10px;
+                                    y: 10px;
+                                    width: parent.width - 20px;
+                                    height: 170px;
+                                    spacing: 8px;
+
+                                    HorizontalLayout {
+                                        height: 44px;
+                                        spacing: 8px;
+
+                                        Text {
+                                            text: root.editor-label;
+                                            color: root.editor-kind == 1 ? Pal.done-ink : Pal.missed-ink;
+                                            font-size: 13.5px;
+                                            font-weight: 800;
+                                            vertical-alignment: center;
+                                            horizontal-stretch: 1;
+                                            overflow: elide;
+                                            wrap: no-wrap;
+                                        }
+
+                                        Rectangle {
+                                            width: done-label.preferred-width + 24px;
+                                            height: 44px;
+                                            border-radius: 14px;
+                                            background: root.editor-kind == 1 ? Pal.done : Pal.missed;
+                                            opacity: done-touch.pressed ? 0.75 : 1.0;
+
+                                            done-label := Text {
+                                                x: 12px;
+                                                y: 0;
+                                                width: parent.width - 24px;
+                                                height: parent.height;
+                                                text: "Done";
+                                                color: Pal.on-state;
+                                                font-size: 13px;
+                                                font-weight: 800;
+                                                horizontal-alignment: center;
+                                                vertical-alignment: center;
+                                            }
+
+                                            done-touch := TouchArea {
+                                                x: 0;
+                                                y: 0;
+                                                width: 100%;
+                                                height: 100%;
+                                                clicked => { root.editor-done(); }
+                                            }
+
+                                            animate opacity { duration: 80ms; }
+                                        }
+                                    }
+
+                                    Rectangle {
+                                        height: 96px;
+                                        background: Pal.box;
+                                        border-radius: 12px;
+                                        border-width: 1px;
+                                        border-color: Pal.field-line;
+
+                                        if (root.editor-text == "") : Text {
+                                            x: 10px;
+                                            y: 9px;
+                                            width: parent.width - 20px;
+                                            text: root.editor-hint;
+                                            color: Pal.muted;
+                                            font-size: 13.5px;
+                                            wrap: word-wrap;
+                                        }
+
+                                        editor-input := TextInput {
+                                            x: 10px;
+                                            y: 8px;
+                                            width: parent.width - 20px;
+                                            height: parent.height - 16px;
+                                            text <=> root.editor-text;
+                                            single-line: false;
+                                            wrap: word-wrap;
+                                            font-size: 14px;
+                                            color: Pal.ink;
+                                            selection-background-color: Pal.accent-soft;
+                                            selection-foreground-color: Pal.ink;
+                                            edited => { root.note-edited(self.text); }
+                                            init => { self.focus(); }
+                                        }
+                                    }
+
+                                    Text {
+                                        height: 14px;
+                                        text: "Autosaves · leave blank to clear this slot";
+                                        color: Pal.muted;
+                                        font-size: 10.5px;
+                                        font-weight: 600;
+                                        vertical-alignment: center;
+                                        overflow: elide;
+                                        wrap: no-wrap;
+                                    }
+                                }
+                            }
+
+                            // One-line tinted previews for colored Slots (hidden while editing)
+                            for col in 3 : PreviewChip {
+                                state: root.slots[row * 3 + col].state;
+                                text: root.slots[row * 3 + col].preview;
+                                clicked => { root.preview-clicked(row * 3 + col); }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Bottom breathing room above the gesture bar.
+        Rectangle {
+            height: 10px;
+            background: transparent;
+        }
+    }
+
+    // -----------------------------------------------------------------------
+    // Date picker overlay
+    // -----------------------------------------------------------------------
+    if (root.picker-open && root.picker-cells.length == 42) : Rectangle {
+        x: 0;
+        y: 0;
+        width: root.width;
+        height: root.height;
+        background: Pal.scrim;
+
+        TouchArea {
+            x: 0;
+            y: 0;
+            width: 100%;
+            height: 100%;
+            clicked => { root.picker-closed(); }
+        }
+
+        picker-card := Rectangle {
+            x: (root.width - self.width) / 2;
+            y: (root.height - self.height) / 2;
+            width: min(root.width - 20px, 360px);
+            property <length> card-inner-h: picker-col.preferred-height;
+            height: card-inner-h + 28px;
+            background: Pal.panel;
+            border-radius: 24px;
+            border-width: 1px;
+            border-color: Pal.panel-line;
+            drop-shadow-blur: 24px;
+            drop-shadow-offset-y: 10px;
+            drop-shadow-color: Pal.shadow;
+
+            // Swallow taps on the card.
+            TouchArea {
+                x: 0;
+                y: 0;
+                width: 100%;
+                height: 100%;
+            }
+
+            picker-col := VerticalLayout {
+                x: 14px;
+                y: 14px;
+                width: parent.width - 28px;
+                height: picker-card.card-inner-h;
+                spacing: 8px;
+
+                HorizontalLayout {
+                    height: 44px;
+                    spacing: 4px;
+
+                    NavButton {
+                        active: root.picker-prev-enabled;
+                        clicked => { root.picker-prev(); }
+                    }
+
+                    Text {
+                        text: root.picker-title;
+                        color: Pal.ink;
+                        font-size: 17px;
+                        font-weight: 800;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                        horizontal-stretch: 1;
+                        overflow: elide;
+                        wrap: no-wrap;
+                    }
+
+                    NavButton {
+                        active: root.picker-next-enabled;
+                        forward: true;
+                        clicked => { root.picker-next(); }
+                    }
+                }
+
+                HorizontalLayout {
+                    height: 18px;
+                    spacing: 2px;
+
+                    WeekdayLabel { text: "Mon"; }
+                    WeekdayLabel { text: "Tue"; }
+                    WeekdayLabel { text: "Wed"; }
+                    WeekdayLabel { text: "Thu"; }
+                    WeekdayLabel { text: "Fri"; }
+                    WeekdayLabel { text: "Sat"; }
+                    WeekdayLabel { text: "Sun"; }
+                }
+
+                VerticalLayout {
+                    spacing: 2px;
+
+                    for w in 6 : HorizontalLayout {
+                        height: 44px;
+                        spacing: 2px;
+
+                        for d in 7 : DayCell {
+                            cell: root.picker-cells[w * 7 + d];
+                            clicked => { root.day-picked(root.picker-cells[w * 7 + d].iso); }
+                        }
+                    }
+                }
+
+                HorizontalLayout {
+                    height: 44px;
+                    spacing: 8px;
+                    alignment: end;
+
+                    ActionPill {
+                        label: "Today";
+                        active: root.can-today;
+                        filled: true;
+                        clicked => { root.picker-today(); }
+                    }
+                    ActionPill {
+                        label: "Cancel";
+                        clicked => { root.picker-closed(); }
+                    }
+                }
+            }
+        }
+    }
+
+    // -----------------------------------------------------------------------
+    // Restore confirmation dialog
+    // -----------------------------------------------------------------------
+    if (root.confirm-open) : Rectangle {
+        x: 0;
+        y: 0;
+        width: root.width;
+        height: root.height;
+        background: Pal.scrim;
+
+        TouchArea {
+            x: 0;
+            y: 0;
+            width: 100%;
+            height: 100%;
+            clicked => { root.restore-cancel(); }
+        }
+
+        confirm-card := Rectangle {
+            x: (root.width - self.width) / 2;
+            y: (root.height - self.height) / 2;
+            width: min(root.width - 28px, 380px);
+            property <length> card-inner-h: confirm-col.preferred-height;
+            height: card-inner-h + 32px;
+            background: Pal.panel;
+            border-radius: 24px;
+            border-width: 1px;
+            border-color: Pal.panel-line;
+            drop-shadow-blur: 24px;
+            drop-shadow-offset-y: 10px;
+            drop-shadow-color: Pal.shadow;
+
+            TouchArea {
+                x: 0;
+                y: 0;
+                width: 100%;
+                height: 100%;
+            }
+
+            confirm-col := VerticalLayout {
+                x: 16px;
+                y: 16px;
+                width: parent.width - 32px;
+                height: confirm-card.card-inner-h;
+                spacing: 10px;
+
+                Text {
+                    text: "Replace all current data?";
+                    color: Pal.ink;
+                    font-size: 18px;
+                    font-weight: 800;
+                    wrap: word-wrap;
+                }
+
+                Text {
+                    text: root.confirm-text;
+                    color: Pal.muted;
+                    font-size: 13px;
+                    wrap: word-wrap;
+                }
+
+                HorizontalLayout {
+                    height: 44px;
+                    spacing: 10px;
+                    alignment: end;
+
+                    ActionPill {
+                        label: "Cancel";
+                        clicked => { root.restore-cancel(); }
+                    }
+                    ActionPill {
+                        label: "Replace";
+                        danger: true;
+                        clicked => { root.restore-confirm(); }
+                    }
+                }
+            }
+        }
+    }
+
+    // -----------------------------------------------------------------------
+    // Toast (topmost, bottom-anchored above the navigation area)
+    // -----------------------------------------------------------------------
+    if (root.toast-shown) : Rectangle {
+        x: (root.width - self.width) / 2;
+        y: root.height - self.height - root.safe-area-insets.bottom - 18px;
+        width: min(root.width - 32px, 460px);
+        height: toast-label.preferred-height + 24px;
+        background: Pal.toast-bg;
+        border-radius: 16px;
+        drop-shadow-blur: 18px;
+        drop-shadow-offset-y: 6px;
+        drop-shadow-color: Pal.shadow;
+
+        toast-label := Text {
+            x: 14px;
+            y: 12px;
+            width: parent.width - 28px;
+            height: self.preferred-height;
+            text: root.toast-text;
+            color: Pal.toast-text;
+            font-size: 12.5px;
+            font-weight: 600;
+            horizontal-alignment: center;
+            wrap: word-wrap;
+        }
+
+        toast-touch := TouchArea {
+            x: 0;
+            y: 0;
+            width: 100%;
+            height: 100%;
+            clicked => {
+                root.toast-shown = false;
+                root.toast-dismissed();
+            }
+        }
+    }
+}

@@ -1,0 +1,19 @@
+# Rust / Cargo
+/target/
+**/*.rs.bk
+
+# Gradle / Android
+/android/.gradle/
+/android/build/
+/android/app/build/
+/android/local.properties
+/android/app/src/main/jniLibs/
+*.iml
+.idea/
+.gradle/
+
+# OS / editor
+.DS_Store
+Thumbs.db
+*.swp
+.vscode/
