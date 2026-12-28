@@ -6,17 +6,20 @@
 //!
 //! ## Rules implemented here
 //!
-//! * Slot state cycle: Empty → Done → Missed → Empty (tap on the box).
-//! * Tapping a box opens the editor for the new state directly beneath the row.
+//! * Tapping an Empty Slot opens the editor as a new Done Slot. Tapping a
+//!   colored (Done or Missed) Slot opens the editor for its current state.
+//!   Tapping never cycles the state on its own.
+//! * Inside the editor, Done / Missed switch the Slot's state explicitly, and
+//!   Clear removes the Slot's state and both remembered notes.
 //! * Every Done/Missed Slot needs a non-blank note. While the editor is open
-//!   the note is live (may be blank); closing the editor, switching to another
-//!   slot, changing the Day, or exporting commits with the **blank rule**:
-//!   a blank note reverts *that* Slot to Empty and clears *that* state's note,
-//!   leaving the other state's note untouched.
-//! * Done and Missed have separate, remembered notes. A color change hides the
+//!   the note is live (may be blank); saving (`close_editor`), dismissing,
+//!   switching state/slot, changing the Day, or exporting commits with the
+//!   **blank rule**: a blank note reverts *that* Slot to Empty and clears
+//!   *that* state's note, leaving the other state's note untouched.
+//! * Done and Missed have separate, remembered notes. A state change hides the
 //!   other note but never discards it.
-//! * Tapping a note preview reopens that Slot's editor for its current state.
-//! * Future Days are locked; past Days are editable.
+//! * Future Days are locked; past Days (including earlier Slots on today) are
+//!   editable.
 
 use crate::date::{month_grid, parse_now_info, Date, MAX_DATE, MIN_DATE};
 use crate::model::{
@@ -402,18 +405,22 @@ impl Session {
 
     // ----- user actions -----------------------------------------------------
 
-    /// Tap on a Slot box: Empty → Done (editor opens), Done → Missed (editor
-    /// opens), Missed → Empty (notes remembered, no editor).
+    /// Tap on a Slot box: an Empty Slot opens the editor as a new Done Slot; a
+    /// Done/Missed Slot opens the editor for its current state and note. Taps
+    /// never cycle the state; state changes are explicit inside the editor.
     pub fn tap_slot(&mut self, slot: u8) {
         if slot as usize >= SLOT_COUNT {
             return;
         }
-        let editing_here = self.editor.map_or(false, |e| e.slot == slot);
-        if self.editor.is_some() && !editing_here {
+        if self.editor.map_or(false, |e| e.slot == slot) {
+            return; // already editing this Slot
+        }
+        if self.editor.is_some() {
             // Switching boxes commits the previous editor first (blank rule).
             self.finish_editor();
         }
-        match self.slot_state(slot) {
+        let state = self.slot_state(slot);
+        match state {
             State::Empty => {
                 self.set_state_raw(slot, State::Done);
                 self.editor = Some(Editor {
@@ -421,40 +428,53 @@ impl Session {
                     kind: State::Done,
                 });
             }
-            State::Done => {
-                // A blank Done draft reverts to Empty (and clears its Done note)
-                // before the Slot turns Missed, so closing a blank Missed editor
-                // ends at Empty — never back at Done.
-                if editing_here {
-                    self.finish_editor();
-                }
-                self.set_state_raw(slot, State::Missed);
-                self.editor = Some(Editor {
-                    slot,
-                    kind: State::Missed,
-                });
-            }
-            State::Missed => {
-                // A blank Missed draft is cleared by the blank rule; a valid
-                // one is trimmed. Either way the Slot then becomes Empty and
-                // both notes stay remembered.
-                if editing_here {
-                    self.finish_editor();
-                }
-                self.editor = None;
-                self.set_state_raw(slot, State::Empty);
-                self.prune_current_day();
+            State::Done | State::Missed => {
+                self.editor = Some(Editor { slot, kind: state });
             }
         }
     }
 
-    /// Tap on a note preview chip: reopen the editor for that Slot's state.
+    /// Explicit Done / Missed switch inside the open editor. Switching commits
+    /// the previous state's draft with the blank rule, then edits the chosen
+    /// state (restoring its remembered note, if any).
+    pub fn set_editor_kind(&mut self, kind: State) {
+        let Some(ed) = self.editor else {
+            return;
+        };
+        if kind == State::Empty || kind == ed.kind {
+            return;
+        }
+        self.finish_editor();
+        self.set_state_raw(ed.slot, kind);
+        self.editor = Some(Editor { slot: ed.slot, kind });
+    }
+
+    /// Explicit Clear button in the open editor: removes the Slot's state and
+    /// clears both of its remembered notes.
+    pub fn clear_editor(&mut self) {
+        let Some(ed) = self.editor.take() else {
+            return;
+        };
+        let key = self.view_date.to_iso();
+        if let Some(day) = self.data.days.get_mut(&key) {
+            if let Some(slot) = day.slots.get_mut(&ed.slot) {
+                slot.state = State::Empty;
+                slot.done_note.clear();
+                slot.missed_note.clear();
+            }
+        }
+        self.prune_date(&key);
+        self.dirty = true;
+    }
+
+    /// Reopens the editor for a non-Empty Slot's current state (used by tests
+    /// and any non-grid entry point).
     pub fn tap_preview(&mut self, slot: u8) {
         if slot as usize >= SLOT_COUNT {
             return;
         }
         if self.editor.map_or(false, |e| e.slot == slot) {
-            return; // already editing this Slot (the chip is normally hidden)
+            return;
         }
         if self.editor.is_some() {
             self.finish_editor();
@@ -928,6 +948,26 @@ mod tests {
     }
 
     #[test]
+    fn earlier_slot_on_today_can_be_backfilled_later_the_same_day() {
+        // 9 PM (1260 minutes) is long after the 6:00–6:20 AM Slot (slot 0).
+        let (today, minutes) = parse_now_info("2026-12-28T21:00").unwrap();
+        let mut s = Session::new(TrackerData::default(), today, minutes);
+        s.tap_slot(0);
+        assert_eq!(s.editor(), Some(Editor { slot: 0, kind: State::Done }));
+        assert_eq!(s.editor_title(), "Done · 6:00–6:20 AM");
+        s.note_edited("Backfilled early activity");
+        s.close_editor();
+        assert_eq!(state_of(&s, 0), State::Done);
+        assert_eq!(notes_of(&s, 0).0, "Backfilled early activity");
+        // No slot on today is blocked by the current time.
+        for slot in 0..SLOT_COUNT as u8 {
+            s.tap_slot(slot);
+            assert!(s.editor().is_some(), "slot {slot} should be editable");
+            s.close_editor();
+        }
+    }
+
+    #[test]
     fn whitespace_only_note_reverts_to_empty_and_clears_only_that_note() {
         let mut s = new_session();
         // Done("studied") on slot 0.
@@ -936,23 +976,28 @@ mod tests {
         s.close_editor();
         assert_eq!(state_of(&s, 0), State::Done);
 
-        // Green -> red: Missed editor opens blank, Done is preserved but hidden.
+        // Green -> red: explicit Missed switch commits Done (preserved, hidden)
+        // and opens a blank Missed editor.
         s.tap_slot(0);
+        assert_eq!(s.editor(), Some(Editor { slot: 0, kind: State::Done }));
+        assert_eq!(s.editor_text(), "studied");
+        s.set_editor_kind(State::Missed);
         assert_eq!(s.editor(), Some(Editor { slot: 0, kind: State::Missed }));
+        assert_eq!(s.editor_text(), "");
         s.note_edited("   \n\t ");
         s.close_editor();
         // Blank Missed -> Empty, Missed cleared, Done still remembered.
         assert_eq!(state_of(&s, 0), State::Empty);
         assert_eq!(notes_of(&s, 0), ("studied".to_string(), String::new()));
-        // Empty slots never show a preview chip, even with a remembered note.
+        // Empty slots never show a preview, even with a remembered note.
         assert_eq!(view_of(&s, 0).preview, "");
 
-        // Empty -> Done reopens the remembered Done note; Done -> Missed editor is blank
-        // (the blank Missed note was cleared); give it a real note.
+        // Empty -> Done reopens the remembered Done note; switching to Missed
+        // gives it a real note.
         s.tap_slot(0);
         assert_eq!(s.editor(), Some(Editor { slot: 0, kind: State::Done }));
         assert_eq!(s.editor_text(), "studied");
-        s.tap_slot(0);
+        s.set_editor_kind(State::Missed);
         assert_eq!(s.editor(), Some(Editor { slot: 0, kind: State::Missed }));
         assert_eq!(s.editor_text(), "");
         s.note_edited("phone");
@@ -961,25 +1006,26 @@ mod tests {
         assert_eq!(notes_of(&s, 0), ("studied".to_string(), "phone".to_string()));
         assert_eq!(view_of(&s, 0).preview, "phone");
 
-        // Red -> Empty: both notes remembered, preview gone.
+        // Switching back to Done preserves the Missed note.
         s.tap_slot(0);
-        assert_eq!(state_of(&s, 0), State::Empty);
-        assert_eq!(notes_of(&s, 0), ("studied".to_string(), "phone".to_string()));
-        assert_eq!(view_of(&s, 0).preview, "");
-
-        // Empty -> Done, wipe the Done note to spaces, close: only Done is cleared,
-        // and the Slot goes Empty. The Missed note is untouched.
-        s.tap_slot(0);
+        s.set_editor_kind(State::Done);
         assert_eq!(s.editor_text(), "studied");
+        s.close_editor();
+        assert_eq!(state_of(&s, 0), State::Done);
+        assert_eq!(notes_of(&s, 0), ("studied".to_string(), "phone".to_string()));
+
+        // Wipe the Done note to spaces and save: only Done is cleared, the Slot
+        // goes Empty, and the Missed note is untouched.
+        s.tap_slot(0);
         s.note_edited("   ");
         s.close_editor();
         assert_eq!(state_of(&s, 0), State::Empty);
         assert_eq!(notes_of(&s, 0), (String::new(), "phone".to_string()));
 
-        // The remembered Missed note comes back when the box cycles back to Missed.
+        // The remembered Missed note comes back when switching to Missed.
         s.tap_slot(0); // Empty -> Done editor (Done was cleared, so blank)
         assert_eq!(s.editor_text(), "");
-        s.tap_slot(0); // Done(blank) -> Missed editor with remembered note
+        s.set_editor_kind(State::Missed);
         assert_eq!(s.editor(), Some(Editor { slot: 0, kind: State::Missed }));
         assert_eq!(s.editor_text(), "phone");
         s.close_editor();
@@ -988,12 +1034,12 @@ mod tests {
     }
 
     #[test]
-    fn blank_done_draft_then_tap_same_box_goes_to_missed_not_done() {
+    fn blank_done_draft_then_switch_to_missed_does_not_keep_done() {
         let mut s = new_session();
         s.tap_slot(3);
         assert_eq!(s.editor(), Some(Editor { slot: 3, kind: State::Done }));
-        // No typing. Tap the green box again: red + Missed editor.
-        s.tap_slot(3);
+        // No typing. Explicitly switch to Missed: blank Done is discarded.
+        s.set_editor_kind(State::Missed);
         assert_eq!(s.slot_state(3), State::Missed);
         assert_eq!(s.editor(), Some(Editor { slot: 3, kind: State::Missed }));
         // Close with a blank Missed editor: ends Empty, not Done.
@@ -1004,7 +1050,7 @@ mod tests {
 
         // Same flow but Missed gets a note while the (blank, invalid) Done draft is cleared.
         s.tap_slot(3); // Empty -> Done
-        s.tap_slot(3); // Done(blank) -> Missed, blank Done cleared
+        s.set_editor_kind(State::Missed); // blank Done cleared
         s.note_edited("scrolling");
         s.close_editor();
         assert_eq!(state_of(&s, 3), State::Missed);
@@ -1012,17 +1058,17 @@ mod tests {
     }
 
     #[test]
-    fn done_to_missed_preserves_done_note_and_missed_remembers_on_next_cycle() {
+    fn done_to_missed_preserves_done_note_and_remembers_both() {
         let mut s = new_session();
         s.tap_slot(10);
         s.note_edited("Wrote notes");
-        // Tap the same green box: red + Missed editor; Done preserved (hidden).
-        s.tap_slot(10);
+        // Switch to Missed: Done preserved (hidden), Missed editor starts blank.
+        s.set_editor_kind(State::Missed);
         assert_eq!(s.slot_state(10), State::Missed);
         assert_eq!(s.editor(), Some(Editor { slot: 10, kind: State::Missed }));
         assert_eq!(s.editor_text(), "");
         assert!(s.editor_hint().contains("instead"));
-        // Only the Missed preview applies while editing is off; it is hidden now.
+        // Only the Missed note applies while editing is off; it is hidden now.
         assert_eq!(view_of(&s, 10).preview, "");
         s.note_edited("Phone call");
         s.close_editor();
@@ -1032,22 +1078,37 @@ mod tests {
         assert_eq!(v.state, State::Missed);
         assert_eq!(v.preview, "Phone call");
 
-        // Red -> Empty (notes hidden but remembered).
-        s.tap_slot(10);
-        assert_eq!(state_of(&s, 10), State::Empty);
-        assert_eq!(s.editor(), None);
-        assert_eq!(notes_of(&s, 10), ("Wrote notes".to_string(), "Phone call".to_string()));
-        assert_eq!(view_of(&s, 10).preview, "");
-
-        // Empty -> Done reopens the remembered Done note.
-        s.tap_slot(10);
-        assert_eq!(s.editor(), Some(Editor { slot: 10, kind: State::Done }));
-        assert_eq!(s.editor_text(), "Wrote notes");
-        // Done -> Missed reopens the remembered Missed note.
+        // Tapping the red box opens its current state and remembered note.
         s.tap_slot(10);
         assert_eq!(s.editor(), Some(Editor { slot: 10, kind: State::Missed }));
         assert_eq!(s.editor_text(), "Phone call");
-        assert_eq!(s.editor_title(), "Missed · 9:20–9:40 AM");
+        // Switching to Done shows the remembered Done note.
+        s.set_editor_kind(State::Done);
+        assert_eq!(s.editor(), Some(Editor { slot: 10, kind: State::Done }));
+        assert_eq!(s.editor_text(), "Wrote notes");
+        assert_eq!(s.editor_title(), "Done · 9:20–9:40 AM");
+        s.close_editor();
+        assert_eq!(state_of(&s, 10), State::Done);
+        assert_eq!(notes_of(&s, 10), ("Wrote notes".to_string(), "Phone call".to_string()));
+    }
+
+    #[test]
+    fn clear_editor_removes_state_and_both_notes() {
+        let mut s = new_session();
+        s.tap_slot(12);
+        s.note_edited("done note");
+        s.set_editor_kind(State::Missed);
+        s.note_edited("missed note");
+        s.close_editor();
+        assert_eq!(state_of(&s, 12), State::Missed);
+
+        s.tap_slot(12);
+        s.clear_editor();
+        assert_eq!(s.editor(), None);
+        assert_eq!(state_of(&s, 12), State::Empty);
+        assert_eq!(notes_of(&s, 12), (String::new(), String::new()));
+        assert!(!s.data.days.contains_key(TODAY), "empty days are pruned");
+        assert!(!view_of(&s, 12).editing);
     }
 
     #[test]
@@ -1066,17 +1127,21 @@ mod tests {
         assert_eq!(state_of(&s, 1), State::Empty);
         assert_eq!(notes_of(&s, 1), (String::new(), String::new()));
         assert_eq!(s.editor(), Some(Editor { slot: 2, kind: State::Done }));
-        // Switching to another slot that is Done keeps its editor state and opens Missed.
+        // Switching to another slot that is Done opens its Done editor; state
+        // changes are explicit.
         s.note_edited("Walk");
         s.close_editor();
-        s.tap_slot(2); // Done -> Missed
+        s.tap_slot(2); // Done -> opens Done editor with remembered note
+        assert_eq!(s.editor(), Some(Editor { slot: 2, kind: State::Done }));
+        assert_eq!(s.editor_text(), "Walk");
+        s.set_editor_kind(State::Missed);
         s.note_edited("Nap");
-        s.tap_slot(0); // commit slot 2 (Missed stays), then cycle slot 0: Done -> Missed
+        s.tap_slot(0); // commit slot 2 (Missed stays), then open slot 0 (Done)
         assert_eq!(state_of(&s, 2), State::Missed);
         assert_eq!(notes_of(&s, 2), ("Walk".to_string(), "Nap".to_string()));
-        assert_eq!(s.slot_state(0), State::Missed);
-        assert_eq!(s.editor(), Some(Editor { slot: 0, kind: State::Missed }));
-        assert_eq!(s.editor_text(), "");
+        assert_eq!(s.slot_state(0), State::Done);
+        assert_eq!(s.editor(), Some(Editor { slot: 0, kind: State::Done }));
+        assert_eq!(s.editor_text(), "Read");
     }
 
     #[test]
@@ -1117,7 +1182,7 @@ mod tests {
         // Create Done("work") -> Missed("slept").
         s.tap_slot(20);
         s.note_edited("work");
-        s.tap_slot(20);
+        s.set_editor_kind(State::Missed);
         s.note_edited("slept");
         s.close_editor();
         assert_eq!(state_of(&s, 20), State::Missed);
@@ -1307,12 +1372,12 @@ mod tests {
         s.cycle_theme(); // Paper
         s.tap_slot(0);
         s.note_edited("Studied");
-        s.tap_slot(0); // -> Missed editor (Done preserved)
+        s.set_editor_kind(State::Missed); // Done preserved
         s.note_edited("Phone");
         s.close_editor();
         s.tap_slot(1);
         s.note_edited("Walk");
-        s.tap_slot(1); // Missed editor opens with a blank draft
+        s.set_editor_kind(State::Missed); // Missed editor opens with a blank draft
         // Export while that blank Missed editor is open: the blank rule commits it,
         // so slot 1 ends Empty with only its Done note ("Walk") remembered.
         let json = s.export_backup("2026-12-28T12:00:00Z").unwrap();
@@ -1562,8 +1627,9 @@ mod tests {
             assert_eq!(notes_of(&s, i).0, format!("note {i}"));
         }
         assert_eq!(s.data().days[TODAY].slots.len(), SLOT_COUNT);
-        // Cycles stay per-slot.
+        // State changes stay per-slot.
         s.tap_slot(17);
+        s.set_editor_kind(State::Missed);
         s.tap_preview(17); // no-op target: same slot editing
         assert_eq!(s.slot_state(17), State::Missed);
         assert_eq!(notes_of(&s, 17).0, "note 17");

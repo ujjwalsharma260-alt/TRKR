@@ -9,7 +9,7 @@ use slint::{ComponentHandle, Timer, TimerMode};
 use trkr_core::date::parse_now_info;
 use trkr_core::slot_row;
 use trkr_core::storage::decode_backup;
-use trkr_core::{Backup, BackupSummary, Session, Store, SLOT_COUNT};
+use trkr_core::{Backup, BackupSummary, Session, State, Store, SLOT_COUNT};
 
 use crate::bridge;
 use crate::view;
@@ -198,24 +198,37 @@ fn wire(ui: &MainWindow, state: &Rc<RefCell<AppState>>) {
     }
     {
         let state = state.clone();
+        ui.on_note_edited(move |text| {
+            // Only update the Session. A repeating save timer persists the change
+            // shortly after typing pauses; the UI keeps ownership of the text.
+            state.borrow_mut().session.note_edited(text.as_str());
+        });
+    }
+    {
+        let state = state.clone();
         let weak = weak.clone();
-        ui.on_preview_clicked(move |index| {
+        ui.on_editor_kind_picked(move |kind| {
             let Some(ui) = weak.upgrade() else { return };
-            if index < 0 || index as usize >= SLOT_COUNT {
-                return;
-            }
+            let state_kind = match kind {
+                1 => State::Done,
+                2 => State::Missed,
+                _ => return,
+            };
             let mut st = state.borrow_mut();
-            st.session.tap_preview(index as u8);
+            st.session.set_editor_kind(state_kind);
             push(&ui, &st);
             save_now(&ui, &mut st);
         });
     }
     {
         let state = state.clone();
-        ui.on_note_edited(move |text| {
-            // Only update the Session. A repeating save timer persists the change
-            // shortly after typing pauses; the UI keeps ownership of the text.
-            state.borrow_mut().session.note_edited(text.as_str());
+        let weak = weak.clone();
+        ui.on_editor_cleared(move || {
+            let Some(ui) = weak.upgrade() else { return };
+            let mut st = state.borrow_mut();
+            st.session.clear_editor();
+            push(&ui, &st);
+            save_now(&ui, &mut st);
         });
     }
     {

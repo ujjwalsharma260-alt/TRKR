@@ -81,7 +81,7 @@ All source lives under `C:\Users\HP\Desktop\TRKR` (repo root).
 | `src/app.rs` | `AppState` + `run()`: owns `Store`/`Session`, pushes state to UI, wires all callbacks (slots, notes, nav, picker, theme, backup/restore), timers (autosave 800ms, clock 5s, IO poll 250ms) |
 | `src/bridge.rs` | JNI bridge to `com.trkr.app.MainActivity`: `files_dir`, `now_info`, `now_stamp`, `start_backup`, `take_backup_result`, `start_restore`, `take_restore_result` |
 | `src/view.rs` | Converts `trkr-core` view data → Slint models/palette; builds `slot_model`, `row_model`, `picker_model`, `apply_palette` |
-| `ui/app.slint` | Slint UI source: `MainWindow` component, `SlotBox`, `PreviewChip`, `DayCell`, `ActionPill`, `ThemeButton`, `NavButton`, date picker overlay, restore dialog, toast |
+| `ui/app.slint` | Slint UI source: `MainWindow` component, compact full-day grid (`SlotBox`, all 18 Hour rows fit on one screen without scrolling), note editor overlay sheet, `DayCell`, `ActionPill`, `ThemeButton`, `NavButton`, date picker overlay, restore dialog, toast |
 
 ### Core domain crate (`core/`)
 
@@ -117,9 +117,9 @@ Comment/memo/hour note/description, Green note/activity note, Red note/excuse/re
 
 ## 4. Key behaviors implemented
 
-- **Day tracking**: 18 hour rows × 3 twenty-minute slots per day.
-- **Slot states**: Empty (untracked, no note) → Done (green, requires Done note) → Missed (red, requires Missed note) → Empty. Tap cycles.
-- **Inline note editor**: opens under the edited row; autosaves after typing pauses (800ms); blank clears the slot.
+- **Day tracking**: 18 hour rows × 3 twenty-minute slots per day, all visible at once in a fixed full-day grid (no scrolling, no per-row preview strips).
+- **Slot states**: Empty (untracked, no note), Done (green, requires Done note), Missed (red, requires Missed note). Tapping a Slot opens the note editor overlay immediately: an Empty Slot opens as a new Done Slot, and a colored Slot opens with its current state and Note. Inside the editor, explicit Done / Missed buttons switch state, Done saves/closes, and Clear removes the Slot state and both remembered notes. Earlier Slots on today (and past Days) remain editable later in the day.
+- **Note editor**: overlay sheet; autosaves after typing pauses (800ms); a blank note saved or dismissed reverts that Slot to Empty.
 - **Date navigation**: prev/next/today; calendar picker overlay to jump to any date.
 - **Themes**: Original / Paper / Dark; cycled via theme button; palette applied from Rust.
 - **Backup/restore**: JSON backup to system save-as sheet; restore from document picker; 16 MB size cap; confirm-before-replace dialog.

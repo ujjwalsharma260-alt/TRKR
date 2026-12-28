@@ -164,7 +164,6 @@ pub fn slot_model(session: &Session) -> ModelRc<SlotView> {
     for v in session.slot_views() {
         slots.push(SlotView {
             state: v.state.as_int(),
-            preview: SharedString::from(v.preview),
             editing: v.editing,
             is_now: v.is_now,
         });

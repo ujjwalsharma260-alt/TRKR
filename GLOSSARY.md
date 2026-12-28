@@ -17,8 +17,12 @@ One of the three twenty-minute segments of an Hour row, ordered left to right: `
 _Avoid_: Box, cell, interval
 
 **Slot state**:
-The tracking status of a Slot: Empty (untracked), Done (green, the user did what they intended), or Missed (red, the user did not). Both Done and Missed require a Note; Empty does not.
+The tracking status of a Slot: Empty (untracked), Done (green, the user did what they intended), or Missed (red, the user did not). Both Done and Missed require a Note; Empty does not. Tapping a Slot never cycles its state; state changes are explicit in the Note editor.
 _Avoid_: Status, mark, color
+
+**Note editor**:
+The overlay sheet opened immediately by tapping a Slot. An Empty Slot opens as a new Done Slot; a Done or Missed Slot opens with its current state and Note. It holds the Note field and explicit Done / Missed state buttons, a Done save button, and Clear (which removes the Slot state and both remembered Notes).
+_Avoid_: Inline editor, popup, modal form
 
 **Note**:
 Text attached to a colored Slot state that describes what happened in that Slot. Done and Missed each have their own separate Note; an Empty Slot requires none and displays none.
