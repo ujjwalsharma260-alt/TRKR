@@ -23,28 +23,35 @@ runner.
 ### The CI pipeline (`.github/workflows/build.yml`)
 
 Triggered on every `push` to `main` and on `workflow_dispatch`. It runs on
-`ubuntu-latest`:
+`ubuntu-latest` (which preinstalls JDK 17, the Android SDK with platform 36,
+build-tools 36.0.0 and NDK 27.3, plus Rust/Cargo):
 
 1. `actions/checkout@v4` — clones the repo.
-2. `actions-rust-lang/setup-rust-toolchain` — installs stable Rust + cargo.
-3. `actions/setup-java@v4` — Temurin JDK 17.
-4. `gradle/actions/setup-gradle@v3` — Gradle, caches dependencies.
-5. `cargo test --release` — runs `trkr-core` unit tests on the host (no Android
-   needed; `trkr-core` has no platform deps).
-6. `gradle assembleDebug` (inside `android/`) — builds the **debug APK**.
-   Uses `ndk-build`/`cargo-ndk` via the Slint Android backend to compile the
-   Rust `cdylib` to `libtrkr.so` (arm64-v8a only).
-7. `actions/upload-artifact@v4` — uploads:
-   - `trkr-apk`: `android/app/build/outputs/apk/*/*.apk`
-   - `ai-context`: `AI_FULL_CONTEXT.md` (always)
-   - test logs on failure
+2. `actions/setup-java@v4` — Temurin JDK 17.
+3. `actions-rust-lang/setup-rust-toolchain@v1` — stable Rust + the
+   `aarch64-linux-android` target.
+4. `gradle/actions/setup-gradle@v3` — Gradle **8.13** (AGP 8.13 requires it).
+5. `cargo test -p trkr-core --release` — runs `trkr-core` unit tests on the host
+   (no Android needed; `trkr-core` has no platform deps).
+6. Configure the NDK linker (`aarch64-linux-android26-clang`, minSdk 26) and
+   `cargo build --release --package trkr --target aarch64-linux-android` —
+   produces `target/aarch64-linux-android/release/libtrkr.so`, then copies it to
+   `android/app/src/main/jniLibs/arm64-v8a/libtrkr.so`.
+7. `gradle assembleDebug --no-daemon` (inside `android/`) — builds the
+   **debug APK**.
+8. `actions/upload-artifact@v4` — uploads `trkr-apk` from
+   `android/app/build/outputs/apk/debug/*.apk`.
 
 ### How to get the APK
 
-1. Commit and push your changes to `main`.
+1. Commit and push your changes to `main` (or trigger **Actions → Build APK →
+   Run workflow** with `workflow_dispatch`).
 2. Go to the GitHub repo → **Actions** → **Build APK** → latest run.
-3. Download the **trkr-apk** artifact (contains the `.apk`).
-4. On failure, download the test/build log and check `::error` annotations.
+3. Scroll to the **Artifacts** section at the bottom of the run summary and
+   download **trkr-apk** (a zip containing `app-debug.apk`).
+4. Extract the zip, copy `app-debug.apk` to the phone, and install it (allow
+   "install unknown apps" for your file manager/browser).
+5. On failure, open the failed step's log and check the `::error` annotations.
 
 ## 3. Architecture & module map
 
