@@ -24,7 +24,7 @@ runner.
 
 Triggered on every `push` to `main` and on `workflow_dispatch`. It runs on
 `ubuntu-latest` (which preinstalls JDK 17, the Android SDK with platform 36,
-build-tools 36.0.0 and NDK 27.3, plus Rust/Cargo):
+build-tools 36.0.0, plus Rust/Cargo):
 
 1. `actions/checkout@v7` — clones the repo.
 2. `actions/setup-java@v6` — Temurin JDK 17.
@@ -33,15 +33,23 @@ build-tools 36.0.0 and NDK 27.3, plus Rust/Cargo):
 4. `gradle/actions/setup-gradle@v6` — Gradle **8.13** (AGP 8.13 requires it).
 5. `cargo test -p trkr-core --release` — runs `trkr-core` unit tests on the host
    (no Android needed; `trkr-core` has no platform deps).
-6. Configure the NDK linker (`aarch64-linux-android26-clang`, minSdk 26) and
-   `cargo build --release --package trkr --target aarch64-linux-android` —
-   produces `target/aarch64-linux-android/release/libtrkr.so`, then copies it to
-   `android/app/src/main/jniLibs/arm64-v8a/libtrkr.so` **and** copies the NDK's
-   `libc++_shared.so` to the same `jniLibs/arm64-v8a/` directory. `libtrkr.so`
-   has a `DT_NEEDED` on `libc++_shared.so`; without it the app crashes at launch
-   with `UnsatisfiedLinkError: cannot locate symbol ...__hash_memory...`.
-   `AndroidManifest.xml` sets `android:extractNativeLibs="true"` so both `.so`
-   files are extracted at install time.
+6. **Install Android NDK r30 (`30.0.16248370`)** and configure it as the NDK
+   toolchain (`aarch64-linux-android26-clang`, minSdk 26), setting
+   `ANDROID_NDK`, `ANDROID_NDK_HOME`, `ANDROID_NDK_ROOT`.
+   **Why r30 and not the runner's preinstalled NDK 27:** Slint's Android
+   renderer uses Skia (`skia-safe`/`skia-bindings`), whose prebuilt Android
+   libraries reference `std::__ndk1::__hash_memory`. That symbol exists in
+   NDK r30's libc++ (both `libc++_static.a` and `libc++_shared.so`) but not in
+   NDK r27's. Building with r27 leaves an unresolved symbol in `libtrkr.so`,
+   and the app crashes at launch with
+   `UnsatisfiedLinkError: cannot locate symbol "_ZNSt6__ndk113__hash_memoryEPKvm"`.
+   With r30, Skia's `c++_static` + `c++abi` are linked statically into
+   `libtrkr.so`; no `libc++_shared.so` is needed or packaged (the workflow
+   removes any stale copy). `AndroidManifest.xml` keeps
+   `android:extractNativeLibs="true"`.
+   Then `cargo build --release --package trkr --target aarch64-linux-android`
+   produces `target/aarch64-linux-android/release/libtrkr.so`, which is copied
+   to `android/app/src/main/jniLibs/arm64-v8a/libtrkr.so`.
 7. `gradle assembleDebug --no-daemon` (inside `android/`) — builds the
    **debug APK**.
 8. `actions/upload-artifact@v7` — uploads `trkr-apk` from

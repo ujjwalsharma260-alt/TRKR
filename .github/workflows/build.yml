@@ -34,13 +34,33 @@ jobs:
 
       - name: Configure Android NDK toolchain
         run: |
-          NDK_HOME="${ANDROID_NDK_HOME:-$ANDROID_NDK_LATEST_HOME}"
-          if [ -z "$NDK_HOME" ] || [ ! -d "$NDK_HOME" ]; then
-            NDK_HOME="$(ls -d "$ANDROID_HOME"/ndk/* | sort -V | tail -n 1)"
+          # Skia's prebuilt Android libraries are built against NDK r30's libc++.
+          # Older NDKs (e.g. r27, which ships on the runner) lack symbols such as
+          # std::__ndk1::__hash_memory that those libraries reference, so the
+          # resulting libtrkr.so fails to load on the device.
+          NDK_VERSION="30.0.16248370"
+          NDK_HOME="$ANDROID_HOME/ndk/$NDK_VERSION"
+          if [ ! -d "$NDK_HOME" ]; then
+            echo "Installing Android NDK r30 ($NDK_VERSION)..."
+            SDKMANAGER="$(find "$ANDROID_HOME/cmdline-tools" -maxdepth 3 -name sdkmanager -type f | sort -V | tail -n 1)"
+            if [ -n "$SDKMANAGER" ] && [ -x "$SDKMANAGER" ]; then
+              yes | "$SDKMANAGER" --sdk_root="$ANDROID_HOME" --install "ndk;$NDK_VERSION" > /dev/null
+            else
+              curl -fsSL https://dl.google.com/android/repository/android-ndk-r30-linux.zip -o /tmp/ndk-r30.zip
+              unzip -q /tmp/ndk-r30.zip -d "$ANDROID_HOME/ndk"
+              mv "$ANDROID_HOME/ndk/android-ndk-r30" "$NDK_HOME"
+            fi
+          fi
+          if [ ! -f "$NDK_HOME/source.properties" ]; then
+            echo "NDK r30 install failed; contents of $ANDROID_HOME/ndk:"
+            ls -la "$ANDROID_HOME/ndk" || true
+            exit 1
           fi
           echo "Using NDK: $NDK_HOME"
+          cat "$NDK_HOME/source.properties"
           TOOLCHAIN="$NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin"
           echo "$TOOLCHAIN" >> "$GITHUB_PATH"
+          echo "ANDROID_NDK=$NDK_HOME" >> "$GITHUB_ENV"
           echo "ANDROID_NDK_HOME=$NDK_HOME" >> "$GITHUB_ENV"
           echo "ANDROID_NDK_ROOT=$NDK_HOME" >> "$GITHUB_ENV"
           # minSdk is 26 (see android/app/build.gradle.kts).
@@ -55,12 +75,14 @@ jobs:
       - name: Stage native libraries for the Android build
         run: |
           mkdir -p android/app/src/main/jniLibs/arm64-v8a
+          rm -f android/app/src/main/jniLibs/arm64-v8a/libc++_shared.so
           cp target/aarch64-linux-android/release/libtrkr.so \
              android/app/src/main/jniLibs/arm64-v8a/libtrkr.so
-          # Some dependencies link against the NDK C++ runtime; bundle the
-          # matching libc++_shared.so so the loader can resolve its symbols.
-          cp "$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/lib/aarch64-linux-android/libc++_shared.so" \
-             android/app/src/main/jniLibs/arm64-v8a/libc++_shared.so
+          # Skia statically links libc++ (c++_static + c++abi) from the NDK,
+          # so no libc++_shared.so needs to be packaged in the APK.
+          echo "DT_NEEDED entries of staged libtrkr.so:"
+          "$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf" -d \
+             android/app/src/main/jniLibs/arm64-v8a/libtrkr.so | grep NEEDED || true
 
       - name: Build debug APK
         working-directory: android
