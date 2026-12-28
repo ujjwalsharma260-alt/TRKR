@@ -741,7 +741,7 @@ pub fn range_label(slot: usize) -> String {
 mod tests {
     use super::*;
     use crate::model::{HOUR_COUNT, SLOTS_PER_HOUR};
-    use crate::storage::{decode_backup, encode_backup};
+    use crate::storage::decode_backup;
 
     const TODAY: &str = "2026-12-28";
     const NOW: &str = "2026-12-28T10:05";

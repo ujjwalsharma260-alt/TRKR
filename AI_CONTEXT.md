@@ -26,11 +26,11 @@ Triggered on every `push` to `main` and on `workflow_dispatch`. It runs on
 `ubuntu-latest` (which preinstalls JDK 17, the Android SDK with platform 36,
 build-tools 36.0.0 and NDK 27.3, plus Rust/Cargo):
 
-1. `actions/checkout@v4` — clones the repo.
-2. `actions/setup-java@v4` — Temurin JDK 17.
+1. `actions/checkout@v7` — clones the repo.
+2. `actions/setup-java@v6` — Temurin JDK 17.
 3. `actions-rust-lang/setup-rust-toolchain@v1` — stable Rust + the
-   `aarch64-linux-android` target.
-4. `gradle/actions/setup-gradle@v3` — Gradle **8.13** (AGP 8.13 requires it).
+   `aarch64-linux-android` target (`rustflags: ""`, warnings are not errors).
+4. `gradle/actions/setup-gradle@v6` — Gradle **8.13** (AGP 8.13 requires it).
 5. `cargo test -p trkr-core --release` — runs `trkr-core` unit tests on the host
    (no Android needed; `trkr-core` has no platform deps).
 6. Configure the NDK linker (`aarch64-linux-android26-clang`, minSdk 26) and
@@ -39,7 +39,7 @@ build-tools 36.0.0 and NDK 27.3, plus Rust/Cargo):
    `android/app/src/main/jniLibs/arm64-v8a/libtrkr.so`.
 7. `gradle assembleDebug --no-daemon` (inside `android/`) — builds the
    **debug APK**.
-8. `actions/upload-artifact@v4` — uploads `trkr-apk` from
+8. `actions/upload-artifact@v7` — uploads `trkr-apk` from
    `android/app/build/outputs/apk/debug/*.apk`.
 
 ### How to get the APK
